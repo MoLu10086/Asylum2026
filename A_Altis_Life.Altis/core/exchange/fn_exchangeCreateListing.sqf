@@ -1,0 +1,458 @@
+#include "..\..\macro.h"
+if (scriptAvailable(5)) exitWith {["You can only attempt to do create a listing every couple seconds for the Asylum Exchange!", "basic"] spawn life_fnc_handleMessage;};
+//  File: fn_exchangeCreateListing.sqf
+//  Author: Mr.Slick
+//	Description: Creates a listing on the Asylum Exchange
+
+private _lockTrunk = {
+	params ["_vehicle"];
+	_vehicle setVariable ["ga_activeTrunk", player, true];
+	_vehicle setVariable ["ga_veh_in_use", player, true];
+};
+
+private _unlockTrunk = {
+	params ["_vehicle"];
+	_vehicle setVariable ["ga_activeTrunk", nil, true];
+	_vehicle setVariable ["ga_veh_in_use", nil, true];
+};
+
+if ([] call life_fnc_checkIntegrity) exitWith {};
+
+params ["_target", "_caller", "_actionID", "_listType"];
+
+if (_listType isEqualTo "") exitWith {};
+if !(SRV_exchangeIsReady) exitWith {["The Asylum Exchange is still being initialized, wait a moment!", "basic"] spawn life_fnc_handleMessage};
+
+life_lagRandomID = round (random(800));
+
+// Fetch their listing counts
+life_exchangeMaxListings = [0, 0, 0];
+if (life_exchangeMaxListings isEqualTo [0, 0, 0] || !(life_exchangeRequested)) then {
+	life_exchangeRequested = false;
+	[[7, [0, getPlayerUID player, player]], "TON_fnc_exchangeSystemSRV", 2] call life_fnc_MP;
+	waitUntil {uiSleep 0.1; life_exchangeRequested};
+};
+life_exchangeRequested = false;
+
+life_exchangeMaxListings params ["_maxVirtualListing", "_maxPhysicalListing", "_maxVehicleListing"];
+
+switch (_listType) do {
+  // Virtual item listing
+  case "virtualItem": {
+
+	if (_maxVirtualListing >= 20) exitWith {[format ["You can only have 20 listings of virtual items in the Asylum Exchange, clear out your Asylum Exchange listings to list more. You currently have %1 virtual item listings listed.", _maxVirtualListing], "basic"] spawn life_fnc_handleMessage;};
+
+	private _nearVehicles = nearestObjects [player, ["Car", "Air", "Ship"], 35];
+	private _vehicle = _nearVehicles param [_nearVehicles findIf {(((_x getVariable ["ga_vehOwners", [[]]] param [0, []]) param [0, ""]) isEqualTo getPlayerUID player) && ((_x getVariable ["ga_activeTrunk", objNull]) isEqualTo objNull) && ((_x getVariable ["ga_veh_in_use", objNull]) isEqualTo objNull) && alive _x}, objNull];
+
+	[_vehicle] call _lockTrunk;
+
+   	if (isNil "_vehicle" || {isNull _vehicle}) exitWith {
+		[_vehicle] call _unlockTrunk;
+		["There isn't a vehicle near the NPC to list virtual items from that you own!", "basic"] spawn life_fnc_handleMessage;
+	};
+
+	if (_vehicle getVariable ["ga_trunkLock", false]) exitWith {["You cannot list something just before a server restart!", "basic"] spawn life_fnc_handleMessage;};
+
+    private _dialogQuestion = [
+    	"For the virtual item you decide to list, the entire amount of that item in your vehicle's trunk will be listed on the Asylum Exchange",
+      	"Asylum Exchange",
+      	"Okay",
+      	"No"
+    ] call BIS_fnc_guiMessage;
+
+    if !(_dialogQuestion) exitWith {
+			[_vehicle] call _unlockTrunk;
+			["You chose not to list your resources on the Asylum Exchange!", "basic"] spawn life_fnc_handleMessage;
+		};
+
+    private _whitelisteVirtualItems = ([1, "virtualItem"] call life_fnc_exchangeCfg);
+    private _selectedVirtualItems = [];
+	private _toExit = false;
+
+    (_vehicle getVariable ["ga_vinv", [[], 0]]) params ["_vehItems", "_vehWeight"];
+
+    {
+      _x params ["_vItem", "_vItemAmount"];
+      _index = _whitelisteVirtualItems findIf {_vItem in _x};
+
+      if !(_index isEqualTo -1) then {
+      	private _dialogQuestion = [
+        	format ["Would you like to list your %1(s) from your %2's trunk?", ["getName", _vItem] call life_fnc_virtItemCfg, [configFile >> "CfgVehicles" >> typeOf _vehicle] call BIS_fnc_displayName],
+          	"Asylum Exchange",
+          	"Yes",
+          	"No"
+        ] call BIS_fnc_guiMessage;
+        if (_dialogQuestion) exitWith {_toExit = true;};
+     };
+
+	if (_toExit) exitWith {
+		 _selectedVirtualItems pushBack [_x];
+		 _vehItems = _vehItems - [_x];
+	 };
+    } forEach _vehItems;
+
+    if (_selectedVirtualItems isEqualTo []) exitWith {
+		[_vehicle] call _unlockTrunk;
+		["You didn't choose a resource to list OR you had no whitelisted virtual items in your trunk!", "basic"] spawn life_fnc_handleMessage;
+	};
+
+    (_selectedVirtualItems select 0) params ["_selectedItemData"];
+    _selectedItemData params ["_selVItem", "_selVItemAmount"];
+
+	if (_selVItemAmount < (["getMinimumQuantity", _selVItem] call life_fnc_exchangeCfg)) exitWith {
+		[_vehicle] call _unlockTrunk;
+		[format ["You need at least an amount of %1 to list your %2(s) on the Asylum Exchange!", (["getMinimumQuantity", _selVItem] call life_fnc_exchangeCfg),  ["getName", _selVItem] call life_fnc_virtItemCfg], "basic"] spawn life_fnc_handleMessage;
+	};
+	if (_selVItemAmount > (["getMaximumQuantity", _selVItem] call life_fnc_exchangeCfg)) exitWith {
+		[_vehicle] call _unlockTrunk;
+		[format ["You can't list more than %1 of %2(s) on the Asylum Exchange!", (["getMaximumQuantity", _selVItem] call life_fnc_exchangeCfg),  ["getName", _selVItem] call life_fnc_virtItemCfg], "basic"] spawn life_fnc_handleMessage;
+	};
+
+    ["asy_exchange_input"] call life_fnc_createDialog;
+
+	// Set up text
+	((findDisplay 781000) displayCtrl 781001) ctrlSetText (format ["Enter the selling price for your per unit of %1", ["getName", _selVItem] call life_fnc_virtItemCfg]);
+
+    waitUntil { !(isNull (findDisplay 781000)) };
+    waitUntil { (isNull (findDisplay 781000) || life_exchangeInput) };
+
+    if !(life_exchangeInput) exitWith {
+		[_vehicle] call _unlockTrunk;
+	};
+
+    life_exchangeInput = false;
+
+    // Grab inputed price and check it
+    private _inputedAskingPriceString = ctrlText 781002;
+    private _lowerAskingPriceString = toLower _inputedAskingPriceString;
+    if (("=" in _lowerAskingPriceString) || (";" in _lowerAskingPriceString) || ("setvariable" in _lowerAskingPriceString) || ("getvariable" in _lowerAskingPriceString)) then {
+		[["-HACKLOG-", player, profileName, "entered a suspicious value into the exchange asking price input."], "TON_fnc_logIt", 2] spawn life_fnc_MP;
+	};
+    private _isValidAskingPrice = (_inputedAskingPriceString != "") && {(_inputedAskingPriceString splitString "-0123456789.") isEqualTo []};
+    private _inputedAskingPrice = if (_isValidAskingPrice) then {parseNumber _inputedAskingPriceString} else {-1};
+
+    if (_inputedAskingPrice isEqualTo -1) exitWith {
+		[format ["You've entered %1, which isn't a real number!", _inputedAskingPriceString], "basic"] spawn life_fnc_handleMessage;
+		closeDialog 0;
+		[_vehicle] call _unlockTrunk;
+	};
+    if (_inputedAskingPrice < (["getMinimumPrice", _selVItem] call life_fnc_exchangeCfg)) exitWith {
+		[format ["You've entered %1, but the minimum price you can input is %2!", [_inputedAskingPrice] call life_fnc_numberText, [(["getMinimumPrice", _selVItem] call life_fnc_exchangeCfg)] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;
+		 closeDialog 0;
+		[_vehicle] call _unlockTrunk;
+	 };
+     if (_inputedAskingPrice > (["getMaximumPrice", _selVItem] call life_fnc_exchangeCfg)) exitWith {
+		[format ["You've entered %1, but the maximum price you can input is %2!", [_inputedAskingPrice] call life_fnc_numberText, [(["getMaximumPrice", _selVItem] call life_fnc_exchangeCfg)] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;
+		 closeDialog 0;
+		[_vehicle] call _unlockTrunk;
+	 };
+
+	if (_selVItem isEqualTo "" || _selVItemAmount isEqualTo 0) exitWith {
+		[_vehicle] call _unlockTrunk;
+	};
+
+    // Charge them their fees
+    private _listingFee = ((_inputedAskingPrice * _selVItemAmount) * 0.05);
+    if (life_atmcash < _listingFee) exitWith {
+		[_vehicle] call _unlockTrunk;
+		[format ["You do not have $%1 in your bank account, to afford the listing fee for this item!", [_listingFee] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;
+	};
+
+	private _dialogQuestion = [
+		format ["Are you willing to pay a total listing fee of $%1 for %2 %3(s)?",  [_listingFee] call life_fnc_numberText, _selVItemAmount, ["getName", _selVItem] call life_fnc_virtItemCfg],
+		"Asylum Exchange",
+		"Yes",
+		"No"
+	] call BIS_fnc_guiMessage;
+
+	if !(_dialogQuestion) exitWith {
+		["You chose not to list your resources on the Asylum Exchange!", "basic"] spawn life_fnc_handleMessage;
+		closeDialog 0;
+		[_vehicle] call _unlockTrunk;
+	};
+
+	if ((serverCycleLength - (serverTime - serverStartTime)) <= 180) exitWith {
+		[_vehicle] call _unlockTrunk;
+		["You cannot use the exchange just before a server restart!", "basic"] spawn life_fnc_handleMessage;
+	};
+
+	private _randID = life_lagRandomID;
+	life_didServerRespond = false;
+	private _maxDelayTime = time + 5;
+	[[player], "TON_fnc_lagCheck", 2] spawn life_fnc_MP;
+	waitUntil {time > _maxDelayTime || life_didServerRespond};
+	if (time > _maxDelayTime) exitWith {
+		["Exchange failed, try again.", "basic"] spawn life_fnc_handleMessage;
+		[_vehicle] call _unlockTrunk;
+	};
+	if !(_randID isEqualTo life_lagRandomID) exitWith {
+		["Please wait for the exchange...","basic"] spawn life_fnc_handleMessage;
+		[_vehicle] call _unlockTrunk;
+	};
+
+    life_atmcash = life_atmcash - _listingFee;
+    life_uatmcashCacheC = ((life_atmcash / 2) + 8);
+    [1] call life_fnc_ClUpdatePartial;
+
+    // Remove virtual item from vehicle
+    _vehWeight = _vehWeight - (_selVItemAmount * (["getItemWeight", _selVItem] call life_fnc_virtItemCfg));
+    _vehicle setVariable ["ga_vinv", [_vehItems, _vehWeight], true];
+
+	[_vehicle] call _unlockTrunk;
+
+    // List item on exchange
+    [format ["Your %4 %1(s) have been listed on the Asylum Exchange for $%2 each with a listing fee of $%3. If your listing fails to sell within 7 days then your items will be put into your Asylum Exchange Storage!", ["getName", _selVItem] call life_fnc_virtItemCfg, [_inputedAskingPrice] call life_fnc_numberText, [_listingFee] call life_fnc_numberText, _selVItemAmount], "exchange"] spawn life_fnc_handleMessage;
+    [[1, [1, player, getPlayerUID player, _selVItem, _inputedAskingPrice, _selVItemAmount, _listingFee]], "TON_fnc_exchangeSystemSRV", 2] spawn life_fnc_MP;
+	[["-EXCHANGELISTED-", player, (profileName), format ["Created a virtual item listing: Item: %1, Quantity Inputed: %2, Set Price: $%3, Fee: $%4", ["getName", _selVItem] call life_fnc_virtItemCfg, _selVItemAmount, [_inputedAskingPrice] call life_fnc_numberText, [_listingFee] call life_fnc_numberText]], "TON_fnc_logIt", 2] spawn life_fnc_MP;
+    closeDialog 0;
+  };
+
+  // Vehicle listing handling
+  case "vehicleItem": {
+
+	if (_maxVehicleListing >= 20) exitWith {[format ["You can only have 20 listings of vehicles in the Asylum Exchange, clear out your Asylum Exchange listings to list more. You currently have %1 vehicle listings listed.", _maxVehicleListing], "basic"] spawn life_fnc_handleMessage;};
+
+    // Init
+    private _vehicleObject = cursorObject;
+    private _vehicleObjectPos = (getPos _vehicleObject);
+    private _vehicleClassname = (typeOf _vehicleObject);
+    private _vehicleDisplayName = [configFile >> "CfgVehicles" >> _vehicleClassname] call BIS_fnc_displayName;
+    private _whitelistedVehicles = ([1, "vehicle"] call life_fnc_exchangeCfg);
+
+    if (isNull _vehicleObject || !(alive _vehicleObject) || !(_vehicleClassname in _whitelistedVehicles)) exitWith { ["This vehicle isn't accepted into the exchange!"] spawn life_fnc_handleMessage; };
+
+    // Grab vehicle data
+    private _vehicleOwnerUID = (_vehicleObject getVariable ["ga_dbInfo", []] select 0);
+    private _vehiclePlateID = (_vehicleObject getVariable ["ga_dbInfo", []] select 1);
+
+    if !((getPlayerUID player) isEqualTo _vehicleOwnerUID) exitWith { ["You must own this vehicle to put it up on the Asylum Exchange!"] spawn life_fnc_handleMessage; };
+    if ("" in [_vehicleOwnerUID, _vehiclePlateID]) exitWith { ["You cannot list this vehicle!"] spawn life_fnc_handleMessage; };
+
+	[getItemCargo _vehicleObject, getWeaponCargo _vehicleObject, getMagazineCargo _vehicleObject, getBackpackCargo _vehicleObject] params ["_vehItem", "_vehWeapon", "_vehAmmo", "_vehBackpack"];
+	private _countWeapons1 = count (_vehWeapon select 0);
+	private _countAmmo1 = count (_vehAmmo select 0);
+
+	private _checkToExit = false;
+	private _exitOut = false;
+	if !((_vehItem select 0) findIf {_x find "Toolkit" isEqualTo -1 && _x != "FirstAidKit"} isEqualTo -1) then {_checkToExit = true};
+	if (_vehicleObject getVariable ["ga_vinv", [[], 0]] select 1 > 0 || !((_countWeapons1 + _countAmmo1) isEqualTo 0)) then {_checkToExit = true};
+	if !((_vehBackpack select 0) findIf {_x find "Parachute" isEqualTo -1 && _x != "B_AssaultPack_cbr"} isEqualTo -1) then {_checkToExit = true};
+
+	if (_checkToExit) then {
+		private _action = ["It appears you have some items in the trunk or vehicle inventory which will be removed upon inserting into the Asylum Exchange. Continue anyway?", "Inventory Present Alert", "Yes", "No"] call BIS_fnc_GUIMessage;
+		if !(_action) exitWith {_exitOut = true};
+	};
+
+	if (_exitOut) exitWith {};
+
+    [format ["Please enter the asking price for %1, for the Asylum Exchange", _vehicleDisplayName]] spawn life_fnc_handleMessage;
+
+    ["asy_exchange_input"] call life_fnc_createDialog;
+
+	// Set up text
+	((findDisplay 781000) displayCtrl 781001) ctrlSetText (format ["Enter the selling price for your %1", _vehicleDisplayName]);
+
+    waitUntil { !(isNull (findDisplay 781000)) };
+    waitUntil { (isNull (findDisplay 781000) || life_exchangeInput) };
+
+    if !(life_exchangeInput) exitWith {};
+    life_exchangeInput = false;
+
+    // Grab inputed price and check it
+    private _inputedAskingPriceString = ctrlText 781002;
+    private _lowerAskingPriceString = toLower _inputedAskingPriceString;
+    if (("=" in _lowerAskingPriceString) || (";" in _lowerAskingPriceString) || ("setvariable" in _lowerAskingPriceString) || ("getvariable" in _lowerAskingPriceString)) then {
+		[["-HACKLOG-", player, profileName, "entered a suspicious value into the exchange asking price input."], "TON_fnc_logIt", 2] spawn life_fnc_MP;
+	};
+    private _isValidAskingPrice = (_inputedAskingPriceString != "") && {(_inputedAskingPriceString splitString "-0123456789.") isEqualTo []};
+    private _inputedAskingPrice = if (_isValidAskingPrice) then {parseNumber _inputedAskingPriceString} else {-1};
+
+    if (_inputedAskingPrice isEqualTo -1) exitWith {[format ["You've entered %1, which isn't a real number!", _inputedAskingPriceString], "basic"] spawn life_fnc_handleMessage; closeDialog 0;};
+    if (_inputedAskingPrice < (["getMinimumPrice", _vehicleClassname] call life_fnc_exchangeCfg)) exitWith {[format ["You've entered %1, but the minimum price you can input is %2!", [_inputedAskingPrice] call life_fnc_numberText, [(["getMinimumPrice", _vehicleClassname] call life_fnc_exchangeCfg)] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage; closeDialog 0;};
+    if (_inputedAskingPrice > (["getMaximumPrice", _vehicleClassname] call life_fnc_exchangeCfg)) exitWith {[format ["You've entered %1, but the maximum price you can input is %2!", [_inputedAskingPrice] call life_fnc_numberText, [(["getMaximumPrice", _vehicleClassname] call life_fnc_exchangeCfg)] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage; closeDialog 0;};
+
+    if ((player distance2D _vehicleObjectPos) > 25) exitWith {["You must be within 25 meters of your car to insert into the exchange!", "basic"] spawn life_fnc_handleMessage;};
+	if (isNull _vehicleObject) exitWith {};
+
+	private _listingFee = (_inputedAskingPrice * 0.05);
+    if (life_atmcash < _listingFee) exitWith {[format ["You do not have $%1 in your bank account, to afford the listing fee for this item!", [_listingFee] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;};
+
+	private _dialogQuestion = [
+		format ["Are you willing to pay a listing fee of $%1 for your %2?",  [_listingFee] call life_fnc_numberText, _vehicleDisplayName],
+		"Asylum Exchange",
+		"Yes",
+		"No"
+	] call BIS_fnc_guiMessage;
+	if !(_dialogQuestion) exitWith { ["You chose not to list your vehicle on the Asylum Exchange!", "basic"] spawn life_fnc_handleMessage; closeDialog 0;};
+
+	private _randID = life_lagRandomID;
+	life_didServerRespond = false;
+	private _maxDelayTime = time + 5;
+	[[player], "TON_fnc_lagCheck", 2] spawn life_fnc_MP;
+	waitUntil {time > _maxDelayTime || life_didServerRespond};
+	if (time > _maxDelayTime) exitWith { ["Exchange failed, try again.", "basic"] spawn life_fnc_handleMessage; };
+	if !(_randID isEqualTo life_lagRandomID) exitWith {["Please wait for the exchange...","basic"] spawn life_fnc_handleMessage;};
+
+    life_atmcash = life_atmcash - _listingFee;
+    life_uatmcashCacheC = ((life_atmcash / 2) + 8);
+    [1] call life_fnc_ClUpdatePartial;
+
+    // Insert the vehicle into the exchange
+    [format ["You have inserted your %3 for $%1 with a listing fee of $%2 on the Asylum Exchange. If your listing fails to sell within 7 days then your vehicle will be put back into your garage!", [_inputedAskingPrice] call life_fnc_numberText, [_listingFee] call life_fnc_numberText, _vehicleDisplayName], "exchange"] spawn life_fnc_handleMessage;
+    [[2, [1, player, getPlayerUID player, _vehicleClassname, _inputedAskingPrice, _vehiclePlateID, _vehicleObject, _listingFee]], "TON_fnc_exchangeSystemSRV", 2] spawn life_fnc_MP;
+	[["-EXCHANGELISTED-", player, (profileName), format ["Created a vehicle listing: Item: %1, Quantity Inputed: %2, Set Price: $%3, Fee: $%4", _vehicleDisplayName, 1, [_inputedAskingPrice] call life_fnc_numberText, [_listingFee] call life_fnc_numberText]], "TON_fnc_logIt", 2] spawn life_fnc_MP;
+    closeDialog 0;
+  };
+
+  // Physical Item Listing
+  case "physicalItem": {
+
+		if (_maxPhysicalListing >= 20) exitWith {[format ["You can only have 20 listings of physical items in the Asylum Exchange, clear out your Asylum Exchange listings to list more. You currently have %1 physical item listings listed.", _maxPhysicalListing], "basic"] spawn life_fnc_handleMessage;};
+
+		private _nearVehicles = nearestObjects [player, ["Car", "Air", "Ship"], 35];
+		private _vehicle = _nearVehicles param [_nearVehicles findIf {(((_x getVariable ["ga_vehOwners", [[]]] param [0, []]) param [0, ""]) isEqualTo getPlayerUID player) && ((_x getVariable ["ga_activeTrunk", objNull]) isEqualTo objNull) && ((_x getVariable ["ga_veh_in_use", objNull]) isEqualTo objNull) && alive _x}, objNull];
+
+		if (isNil "_vehicle" || {isNull _vehicle}) exitWith {["There isn't a vehicle near the NPC to list physical items from that you own!", "basic"] spawn life_fnc_handleMessage};
+
+		[_vehicle] call _lockTrunk;
+
+		private _dialogQuestion = [
+			"For the physical item you decide to list, the entire amount of that item in your vehicle's trunk will be listed on the Asylum Exchange",
+			"Asylum Exchange",
+			"Okay",
+			"No"
+		] call BIS_fnc_guiMessage;
+		if !(_dialogQuestion) exitWith {
+			[_vehicle] call _unlockTrunk;
+			["You chose not to list your physical items on the Asylum Exchange!", "basic"] spawn life_fnc_handleMessage;
+		};
+
+		private _selectedPhysicalItem = []; // Physical item, count
+		private _whitelistedPhysicalItems = ([1, "Weapons"] call life_fnc_exchangeCfg) + ([1, "Ammo"] call life_fnc_exchangeCfg) + ([1, "Attachments"] call life_fnc_exchangeCfg) + ([1, "Headgear"] call life_fnc_exchangeCfg) + ([1, "Glasses"] call life_fnc_exchangeCfg) + ([1, "Vests"] call life_fnc_exchangeCfg) + ([1, "Uniforms"] call life_fnc_exchangeCfg) + ([1, "Backpacks"] call life_fnc_exchangeCfg);
+		private _prePhysicalInventory = +(([getItemCargo _vehicle] call life_fnc_formatContainer) + ([getWeaponCargo _vehicle] call life_fnc_formatContainer) + ([getMagazineCargo _vehicle] call life_fnc_formatContainer) + ([getBackpackCargo _vehicle] call life_fnc_formatContainer));
+		private _toExit = false;
+
+		{
+			_x params ["_xItem", "_xCount"];
+			if (_toExit) exitWith {};
+			if (_xItem in _whitelistedPhysicalItems) then {
+				private _dialogQuestion = [
+					format ["Would you like to list %1 %2 from your %3's trunk?", _xCount, ([_xItem] call life_fnc_fetchCfgDetails select 1), [configFile >> "CfgVehicles" >> typeOf _vehicle] call BIS_fnc_displayName],
+					"Asylum Exchange",
+					"Yes",
+					"No"
+				] call BIS_fnc_guiMessage;
+				if (_dialogQuestion) exitWith {
+					_prePhysicalInventory = _prePhysicalInventory - [_x];
+					_selectedPhysicalItem = _x;
+					_toExit = true;
+				};
+			};
+		} forEach _prePhysicalInventory;
+
+		private _newPhysicalInventory = +_prePhysicalInventory;
+
+		if (_selectedPhysicalItem isEqualTo []) exitWith {
+			[_vehicle] call _unlockTrunk;
+			["You didn't choose a item to list OR you had no whitelisted physical items in your trunk!", "basic"] spawn life_fnc_handleMessage;
+		};
+
+		private _selPhysicalItem = _selectedPhysicalItem param [0, ""];
+		private _selPhysicalItemCount = _selectedPhysicalItem param [1, 0];
+		private _selPhysicalItemName = ([_selPhysicalItem] call life_fnc_fetchCfgDetails param [1, ""]);
+
+		["asy_exchange_input"] call life_fnc_createDialog;
+
+		// Set up text
+		((findDisplay 781000) displayCtrl 781001) ctrlSetText (format ["Enter the selling price for your per item of %1", _selPhysicalItemName]);
+
+		waitUntil { !(isNull (findDisplay 781000)) };
+		waitUntil { (isNull (findDisplay 781000) || life_exchangeInput) };
+
+		if !(life_exchangeInput) exitWith {
+			[_vehicle] call _unlockTrunk;
+		};
+		life_exchangeInput = false;
+
+		// Grab inputed price and check it
+		private _inputedAskingPriceString = ctrlText 781002;
+		private _lowerAskingPriceString = toLower _inputedAskingPriceString;
+		if (("=" in _lowerAskingPriceString) || (";" in _lowerAskingPriceString) || ("setvariable" in _lowerAskingPriceString) || ("getvariable" in _lowerAskingPriceString)) then {
+			[["-HACKLOG-", player, profileName, "entered a suspicious value into the exchange asking price input."], "TON_fnc_logIt", 2] spawn life_fnc_MP;
+		};
+		private _isValidAskingPrice = (_inputedAskingPriceString != "") && {(_inputedAskingPriceString splitString "-0123456789.") isEqualTo []};
+		private _inputedAskingPrice = if (_isValidAskingPrice) then {parseNumber _inputedAskingPriceString} else {-1};
+
+		if (_inputedAskingPrice isEqualTo -1) exitWith {[format ["You've entered %1, which isn't a real number!", _inputedAskingPriceString], "basic"] spawn life_fnc_handleMessage; closeDialog 0;};
+		if (_inputedAskingPrice < (["getMinimumPrice", _selPhysicalItem] call life_fnc_exchangeCfg)) exitWith {
+			[format ["You've entered %1, but the minimum price you can input is %2!", [_inputedAskingPrice] call life_fnc_numberText, [(["getMinimumPrice", _selPhysicalItem] call life_fnc_exchangeCfg)] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;
+			closeDialog 0;
+			[_vehicle] call _unlockTrunk;
+		};
+		if (_inputedAskingPrice > (["getMaximumPrice", _selPhysicalItem] call life_fnc_exchangeCfg)) exitWith {
+			_vehicle setVariable ["ga_activeTrunk", nil, true];
+			[format ["You've entered %1, but the maximum price you can input is %2!", [_inputedAskingPrice] call life_fnc_numberText, [(["getMaximumPrice", _selPhysicalItem] call life_fnc_exchangeCfg)] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;
+			closeDialog 0;
+			[_vehicle] call _unlockTrunk;
+		};
+
+		if (_selPhysicalItem isEqualTo "" || _selPhysicalItemCount isEqualTo 0) exitWith {
+			[_vehicle] call _unlockTrunk;
+		};
+
+		// Charge them their fees
+		private _listingFee = ((_inputedAskingPrice * _selPhysicalItemCount) * 0.05);
+		if (life_atmcash < _listingFee) exitWith {
+			[format ["You do not have $%1 in your bank account, to afford the listing fee for this item!", [_listingFee] call life_fnc_numberText], "basic"] spawn life_fnc_handleMessage;
+			[_vehicle] call _unlockTrunk;
+		 };
+
+		private _dialogQuestion = [
+			format ["Are you willing to pay a total listing fee of $%1 for %2 %3(s)?", [_listingFee] call life_fnc_numberText, _selPhysicalItemCount, _selPhysicalItemName],
+			"Asylum Exchange",
+			"Yes",
+			"No"
+		] call BIS_fnc_guiMessage;
+		if !(_dialogQuestion) exitWith {
+			["You chose not to list your resources on the Asylum Exchange!", "basic"] spawn life_fnc_handleMessage;
+			closeDialog 0;
+			[_vehicle] call _unlockTrunk;
+	 	};
+
+		private _randID = life_lagRandomID;
+		life_didServerRespond = false;
+		private _maxDelayTime = time + 5;
+		[[player], "TON_fnc_lagCheck", 2] spawn life_fnc_MP;
+		waitUntil {time > _maxDelayTime || life_didServerRespond};
+		if (time > _maxDelayTime) exitWith {
+			[_vehicle] call _unlockTrunk;
+			["Exchange failed, try again.", "basic"] spawn life_fnc_handleMessage;
+		};
+		if !(_randID isEqualTo life_lagRandomID) exitWith {
+			[_vehicle] call _unlockTrunk;
+			["Please wait for the exchange...", "basic"] spawn life_fnc_handleMessage;
+		};
+
+		life_atmcash = life_atmcash - _listingFee;
+		life_uatmcashCacheC = ((life_atmcash / 2) + 8);
+		[1] call life_fnc_ClUpdatePartial;
+
+		// Add back our physical items back to the vehicle
+		clearMagazineCargoGlobal _vehicle;
+		clearBackpackCargoGlobal _vehicle;
+		clearItemCargoGlobal _vehicle;
+		clearWeaponCargoGlobal _vehicle;
+		{
+			_vehicle addItemCargoGlobal _x;
+		} forEach _newPhysicalInventory;
+
+		[_vehicle] call _unlockTrunk;
+
+		// List item on exchange
+		[format ["Your %4 %1(s) have been listed on the Asylum Exchange for $%2 x 1 with a listing fee of $%3. If your listing fails to sell within 7 days then your items will be put into your Asylum Exchange Storage!", _selPhysicalItemName, [_inputedAskingPrice] call life_fnc_numberText, [_listingFee] call life_fnc_numberText, _selPhysicalItemCount], "exchange"] spawn life_fnc_handleMessage;
+		[[3, [1, player, getPlayerUID player, _selPhysicalItem, _inputedAskingPrice, _selPhysicalItemCount, _listingFee]], "TON_fnc_exchangeSystemSRV", 2] spawn life_fnc_MP;
+		[["-EXCHANGELISTED-", player, (profileName), format ["Created a virtual item listing: Item: %1, Quantity Inputed: %2, Set Price: $%3, Fee: $%4", _selPhysicalItemName, _selPhysicalItemCount, [_inputedAskingPrice] call life_fnc_numberText, [_listingFee] call life_fnc_numberText]], "TON_fnc_logIt", 2] spawn life_fnc_MP;
+		closeDialog 0;
+	};
+};

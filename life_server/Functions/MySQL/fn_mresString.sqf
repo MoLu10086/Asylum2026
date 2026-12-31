@@ -1,0 +1,26 @@
+// File: fn_mresString.sqf
+// Author: Tonic
+// Description: Makes the string safe to be passed to MySQL (strips various stuff).
+
+params [
+	["_string", "", [""]],
+	["_filterType", 0, [0]]
+];
+
+private _filter = "'/\`:|;,{}-""<>";
+
+if (_filterType isEqualTo 1) then {
+	_filter = "'/\`:|;{}-""<>";
+};
+
+_string = toArray _string; // Blow it up to an array
+_filter = toArray _filter; // Blow it up to an array
+
+{
+	if (_x in _filter) then {
+		_string set [_forEachIndex, -1];
+	};
+} forEach _string;
+
+_string = _string - [-1];
+toString _string;

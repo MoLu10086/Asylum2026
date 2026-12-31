@@ -1,0 +1,127 @@
+ASYLUM DATABASE SETUP
+======================
+
+This mod talks to MySQL/MariaDB through the extDB3 Arma 3 server extension
+(https://github.com/SteezCram/extDB3 and forks thereof). This file covers:
+
+  1. What extDB3 needs installed and configured
+  2. What the extdb3-conf.ini "Database" block must look like
+  3. What privileges the game server's SQL user needs
+  4. How to load testdatabase_schema_dump.sql
+  5. Notes/gotchas specific to this schema
+
+
+1. EXTDB3 EXTENSION
+--------------------
+Install the extDB3 extension binary alongside your Arma 3 dedicated server
+(matching the server's bitness: 32-bit extDB3.dll/.so for arma3server,
+64-bit extDB3_x64.dll/.so for arma3server_x64), per extDB3's own install
+instructions. Its config file, extdb3-conf.ini, must sit next to it.
+
+The mission code checks for extDB3 at server startup
+(life_server/init.sqf) and will halt with "The server-side extension
+extDB was not loaded into the engine" if the extension itself failed to
+load -- check that error first if nothing in this file seems to be the
+problem.
+
+
+2. EXTDB3-CONF.INI
+-------------------
+The code registers its database connection with these two calls
+(life_server/init.sqf):
+
+    9:ADD_DATABASE:Database
+    9:ADD_DATABASE_PROTOCOL:Database:SQL:<random_id>:TEXT2
+
+That means:
+  - The ini section MUST be named exactly [Database] (that literal name
+    is hardcoded in the .sqf, not a placeholder you choose).
+  - It uses extDB3's built-in generic "SQL" protocol (raw queries), NOT
+    "SQL_CUSTOM". No per-query template sections are needed in the ini --
+    every query is built as a plain SQL string directly in the mission
+    code and sent as-is.
+
+Minimal extdb3-conf.ini:
+
+    [Database]
+    Type = MariaDB
+    Name = testdatabase
+    Username = <db_user>
+    Password = <db_password>
+    IP = <db_host_or_ip>
+    Port = 3306
+
+Adjust Type/Port for your actual setup (this schema was captured from a
+MariaDB 10.11 server). Name must match the schema you import
+testdatabase_schema_dump.sql into -- it does not have to literally be
+named "testdatabase", just make it consistent with GAME_DB-equivalent
+config elsewhere in your stack.
+
+
+3. SQL USER / PRIVILEGES
+-------------------------
+Two separate accounts are worth distinguishing:
+
+  a) A setup/import account, used once to create the schema. Needs the
+     usual DDL privileges (CREATE, ALTER, DROP, INDEX) in addition to the
+     DML ones below.
+
+  b) The runtime account the dedicated server itself uses (the one you
+     put in extdb3-conf.ini). This only ever needs:
+       SELECT, INSERT, UPDATE, DELETE   (ordinary row access)
+       EXECUTE                          (CALL insertLog(...) is the one
+                                          stored procedure the game code
+                                          actually calls)
+     It does not need CREATE/ALTER/DROP/GRANT at runtime -- keep it
+     scoped to just this schema, not *.* .
+
+Example grant for the runtime account:
+
+    CREATE USER 'asylum_game'@'<game_server_ip>' IDENTIFIED BY '<strong_password>';
+    GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON testdatabase.* TO 'asylum_game'@'<game_server_ip>';
+    FLUSH PRIVILEGES;
+
+Replace '<game_server_ip>' with the dedicated server's actual IP (or '%'
+if it connects from a variable address, e.g. through a VPN/tunnel -- '%'
+is less secure, prefer a fixed IP or a narrow subnet mask if you can).
+
+
+4. LOADING THE SCHEMA
+----------------------
+From a MySQL/MariaDB client with the setup account:
+
+    mysql -u <setup_user> -p -h <db_host> -e "CREATE DATABASE IF NOT EXISTS testdatabase;"
+    mysql -u <setup_user> -p -h <db_host> testdatabase < testdatabase_schema_dump.sql
+
+testdatabase_schema_dump.sql contains:
+  - 36 CREATE TABLE statements (only the tables this codebase's game
+    code -- A_Altis_Life.Altis/ and life_server/ -- actually reads or
+    writes, directly or through a stored procedure it calls)
+  - 1 stored procedure (insertLog) -- the only one the game code CALLs
+  - Seed/default INSERT rows for 4 tables (configs, dominationcfg,
+    territories, turfs) that the game code only ever SELECTs/UPDATEs,
+    never INSERTs -- without these rows those features silently no-op
+    (no elected government, no cartel/turf flags). The gang names and
+    IDs in that seed data are fabricated examples, not real data.
+
+
+5. NOTES / GOTCHAS
+-------------------
+- ASY_Server: the seed data covers server IDs 1 and 2 (the only two the
+  game code checks for via `ASY_Server isEqualTo 1/2`). If you run more
+  than two server instances against the same database, add a matching
+  `configs` row (and `territories`/`turfs` rows if you want
+  cartels/turfs active there) for each extra server ID.
+
+- The stored procedure's CREATE statement includes a DEFINER clause
+  (DEFINER=`<user>`@`<host>`) captured from the server it was dumped
+  from. MySQL/MariaDB will usually still create the procedure even if
+  that exact user@host doesn't exist on your server (just a warning),
+  but if your server's SQL mode is strict about it, either create a
+  matching definer account or strip the DEFINER clause and let it
+  default to CURRENT_USER.
+
+- character set: all tables are utf8mb4 / utf8mb4_general_ci. Make sure
+  your connection charset (and extDB3's own charset handling, if
+  configurable in your extDB3 fork) matches, or non-ASCII player/gang
+  names will come back mangled.

@@ -1,0 +1,37 @@
+// File: fn_flip.sqf
+// Author: Revir
+// Description: Flips a vehicle
+
+if !(isNil "flip_active") exitWith {};
+
+params [
+  ["_car",objNull,[objNull]]
+];
+
+// if no vehicle is specified, find the nearest vehicle to the player
+if (isNull _car) then {
+	{
+		if ((player distance _x) < 8) then {
+			_car = _x;
+		};
+	} forEach life_vehicles;
+};
+
+if (player distance _car > 8) exitWith {};
+private _dir = vectorUp _car;
+if !(_car isKindOf "Car" || _car isKindOf "Air") exitWith {["Uhh, bro... That's not something you want to flip, trust me.", "basic"] spawn life_fnc_handleMessage;};
+
+flip_active = true;
+if ((_dir select 2 < 0.8) || (_dir select 1 < 0.8)) then {
+  ["Stand clear, the vehicle will unflip in 5 seconds.", "basic"] spawn life_fnc_handleMessage;
+	uiSleep 5;
+	_car allowDamage false;
+	if (count ((getPosATL _car) nearEntities [["Car","Air","Ship"],3]) > 1) exitWith {["Move away other vehicles before unflipping this vehicle!", "basic"] spawn life_fnc_handleMessage;};
+  [[_car],"TON_fnc_flipVehicle", 2] spawn life_fnc_MP;
+	uiSleep 3;
+	_car allowDamage true;
+} else {
+	["Car is not upside down.", "basic"] spawn life_fnc_handleMessage;
+};
+
+flip_active = nil;

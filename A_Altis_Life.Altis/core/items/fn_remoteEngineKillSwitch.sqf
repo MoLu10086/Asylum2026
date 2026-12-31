@@ -1,0 +1,125 @@
+// File: fn_remoteEngineKillSwitch.sqf
+// Author: ObiWoki
+// Description: Makes a car engine explode when dialed in
+
+params [
+    ["_caseType", "", [""]],
+    ["_vehicle", objNull, [objNull]]
+];
+
+if (_caseType isEqualTo "" || isNull _vehicle) exitWith {};
+
+switch (_caseType) do {
+
+    case ("attach"): {
+
+        if !((_vehicle isKindOf "Car") || (_vehicle isKindOf "Air") || (_vehicle isKindOf "Ship")) exitWith {["The remote engine kill switch cannot be fitted to this vehicle!"] spawn life_fnc_handleMessage};
+        if (speed (vehicle player) > 0) exitWith {["This vehicle must be at a standstill before you start adding the remote engine kill switch!"] spawn life_fnc_handleMessage};
+        if !([false, "remotekillswitch", 1] call life_fnc_handleInv) exitWith {["You don't have a remote engine kill switch in your inventory!"] spawn life_fnc_handleMessage};
+        if (_vehicle getVariable ["ga_EngineKillSwitchActive", false]) exitWith {["There is already a remote engine kill switch to this vehicle!"] spawn life_fnc_handleMessage};
+        if (life_engineKillSwitch isNotEqualTo [objnull, -1]) exitWith {["You already have a remote engine kill switch active!"] spawn life_fnc_handleMessage};
+
+        private _displayName = (getText (configFile >> "CfgVehicles" >> (typeOf _vehicle) >> "displayName"));
+
+        // Create the progress bar
+        disableSerialization;
+        private _control_group = [] call life_fnc_createProgressBar;
+        private _progress = _control_group controlsGroupCtrl 100;
+        private _pgText = _control_group controlsGroupCtrl 200;
+
+        private _text = format ["Priming engine kill switch to %1", _displayName];
+        _pgText ctrlSetText format ["%2 (1%1)...","%", _text];
+        _progress progressSetPosition 0.01;
+        private _cP = 0.01;
+        private _success = false;
+        life_action_in_use = true;
+
+        [["Acts_TerminalOpen", 30, "switchMove", player], "life_fnc_handleAnim", (allPlayers select {(_x distance player) <= 100})] spawn life_fnc_MP;
+
+        for "_i" from 0 to 1 step 0 do {
+            uiSleep 0.15;
+            _cP = _cP + 0.01;
+            _progress progressSetPosition _cP;
+            _pgText ctrlSetText format ["%3 (%1%2)...", round (_cP * 100), "%", _text];
+            if (_cP >= 1) exitWith {_success = true;};
+            if !(isNull objectParent player) exitWith {["You cannot enter a vehicle while planting the remote engine kill switch."] spawn life_fnc_handleMessage};
+            if (speed (vehicle player) > 0) exitWith {["The vehicle cannot move while planting the remote engine kill switch."] spawn life_fnc_handleMessage};
+            if !(alive player) exitWith {};
+            if !(life_action_in_use) exitWith {};
+        };
+
+        ["", 0, "switchMove", player] spawn life_fnc_handleAnim;
+
+        // Close progress bar
+        [_control_group] call life_fnc_deleteProgressBar;
+
+        life_action_in_use = false;
+        if !(_success) exitWith {[true, "remotekillswitch", 1] call life_fnc_handleInv;};
+        life_side_exp = life_side_exp + 15;
+
+        (_vehicle getVariable ["ga_dbInfo", []]) params [
+        	["_vehOwner", "", [""]],
+        	["_plateID", -1, [0]]
+        ];
+
+        [["-ENGINEKILLSWITCH-", player, profileName, format ["attached a remote engine kill switch to a %1, Plate: %2, belonging to %3, POS: %4.", (getText (configFile >> "CfgVehicles" >> (typeOf _vehicle) >> "displayName")), _plateID, _vehOwner, getPosATL _vehicle]], "TON_fnc_logIt", 2, false, false] spawn life_fnc_MP;
+
+        [format ["You have inserted a remote engine kill switch to this %1. Call your remote detonator via the cellphone app!", _displayName]] spawn life_fnc_handleMessage;
+
+        life_engineKillSwitch = +[_vehicle, _plateID];
+
+        _vehicle setVariable ["ga_remoteEngineKillSwitchActive", true, true];
+
+        profileNamespace setVariable ["ga_cellphone_enginekillswitch", [ASY_instance_id, _vehicle, _plateID]];
+    };
+
+    case ("callInKillSwitch"): {
+
+        if (_vehicle isNotEqualTo (life_engineKillSwitch param [0, objNull])) exitWith {};
+
+        private _distanceMeters = round (player distance2D _vehicle);
+
+        if (_distanceMeters >= 1000) exitWith {[format ["You must be within 1km of your remote engine kill switch to reach its signal. You are currently %1 meters away.", _distanceMeters], "basic"] spawn life_fnc_handleMessage};
+
+        (_vehicle getVariable ["ga_dbInfo", []]) params [
+            ["_vehOwner", "", [""]],
+            ["_plate", -1, [0]]
+        ];
+
+        // Send phone call request
+        [] spawn{
+            life_phoneCallStatus = 1; // ringing
+            if !(isNull (findDisplay 9500)) then {[] spawn life_fnc_cellphone_call;};
+            uiSleep 3;
+            life_phoneCallStatus = 2; // Accepted
+            if !(isNull (findDisplay 9500)) then {[] spawn life_fnc_cellphone_call;};
+            uiSleep 5;
+            life_phoneCallStatus = 0;
+            if !(isNull (findDisplay 9500)) then {[] spawn life_fnc_cellphone_call;};
+        };
+
+        ["You have started calling your remote detonator...", "basic"] spawn life_fnc_handleMessage;
+
+        playSound "bombPhoneInit";
+        uiSleep 3.7;
+        playSound "bombPhoneAnswer";
+        uiSleep 0.5;
+        playSound "bombPhoneAnswerTalk";
+        uiSleep 2;
+        playSound "bombPhoneLoop";
+        uiSleep 1;
+
+        // Kill car engine
+        _vehicle setHit [getText (configfile >> "CfgVehicles" >> typeOf _vehicle >> "HitPoints" >> "HitEngine" >> "name"), 1];
+        _vehicle setVariable ["ga_EngineDisabled",true,true];
+
+        [["-ENGINEKILLSWITCH-", player, profileName, format ["detonated their remote engine kill switch attached to a %1, Plate: %2, belonging to %3, POS: %4.", (getText (configFile >> "CfgVehicles" >> (typeOf _vehicle) >> "displayName")), _plate, _vehOwner, getPosATL _vehicle]], "TON_fnc_logIt", 2, false, false] call life_fnc_MP;
+
+        [[0, format ["A remote engine kill switch planted by %1 has activated!", profileName]], "life_fnc_broadcast", -2] spawn life_fnc_MP;
+
+        ["remoteenginekillswitch", 1] call life_fnc_statArrUpdate;
+
+        life_engineKillSwitch = +[objNull, -1];
+        profileNamespace setVariable ["ga_cellphone_enginekillswitch", [ASY_instance_id, objNull, -1]];
+    };
+};

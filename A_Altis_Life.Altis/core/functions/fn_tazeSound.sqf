@@ -1,0 +1,5 @@
+// File: fn_tazeSound.sqf
+
+params [["_source",objNull,[objNull]]];
+if (isNull _source) exitWith {};
+_source say3D "Tazersound";

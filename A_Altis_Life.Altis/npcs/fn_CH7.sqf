@@ -1,0 +1,8 @@
+//[this,'STAND'] call NPC_fnc_CH7;
+params ["_obj_main","_stance"];
+
+if (_obj_main isKindOf "CAManBase") then {
+	//[_obj_main,_stance] call BIS_fnc_ambientAnim;
+};
+
+_obj_main addAction ["Send Broadcast ($30,000)",life_fnc_ch7Broadcast,"",1.5,false,false,"",'',5];

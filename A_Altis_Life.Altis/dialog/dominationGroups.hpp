@@ -1,0 +1,46 @@
+class life_dominationGroups {
+
+	idd = 385000;
+	name = "life_dominationGroups";
+	movingEnable = true;
+	enableSimulation = true;
+
+	class controls {
+
+        class MainBackground: Life_RscText
+        {
+        	idc = -1;
+        	onLoad = "(_this select 0) ctrlSetFade 1; (_this select 0) ctrlCommit 0;";
+
+        	x = 0.407084 * safezoneW + safezoneX;
+        	y = 0.2998 * safezoneH + safezoneY;
+        	w = 0.203265 * safezoneW;
+        	h = 0.4235 * safezoneH;
+        	colorBackground[] = {0,0,0,0.7};
+        };
+        class TitleText: Life_RscTitle
+        {
+        	idc = -1;
+        	onLoad = "(_this select 0) ctrlSetFade 1; (_this select 0) ctrlCommit 0;";
+
+        	text = "Asylum Groups"; //--- ToDo: Localize;
+        	x = 0.407084 * safezoneW + safezoneX;
+        	y = 0.27626 * safezoneH + safezoneY;
+        	w = 0.203265 * safezoneW;
+        	h = 0.0230949 * safezoneH;
+        	colorText[] = {0.95,0.95,0.95,1};
+        	colorBackground[] = {0.4,0,0,0.7};
+        };
+        class MainItemListGroup: Life_RscTree
+        {
+        	idc = 385001;
+        	onLoad = "(_this select 0) ctrlSetFade 1; (_this select 0) ctrlCommit 0;";
+
+        	x = 0.410281 * safezoneW + safezoneX;
+        	y = 0.3075 * safezoneH + safezoneY;
+        	w = 0.19599 * safezoneW;
+        	h = 0.407275 * safezoneH;
+        };
+
+	};
+};

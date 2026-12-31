@@ -1,0 +1,15 @@
+1. MAKE SURE YOU ARE RUNNING THE CUSTOM MODELS ADDON/MOD (@AsylumModels) WHILE EDITING THE MAP
+2. Move S1_rawmission.sqm into C:\Users\[username]\Documents\Arma 3 - Other Profiles\[profilename]\missions\Asylum.Altis and rename it to mission.sqm
+3. Make your map changes, any models placed from the addon need "_missionObject = true; _plsDeleteThis;" in the init field!
+4. Save the map and replace S1_rawmission.sqm in the git root directory with the mission.sqm you just saved
+5. Copy the script from mapConverter.sqf into the debug console in the editor and local exec
+6. paste copied data into fn_mapData.sqf
+7. Save the map again and replace S1_cleanedmission.sqm with the mission.sqm you just saved
+8. replace the mission.sqm in AsylumRework\A_Altis_Life.Altis with the new S1_cleanedmission.sqm
+9. commit all 4 files changes to develop, dont make map changes in a branch
+
+only 4 files should be changes when you complete a map edit
+- AsylumRework/S1_rawmission.sqm
+- AsylumRework/S1_cleanedmission.sqm
+- AsylumRework/A_Altis_Life.Altis/mission.sqm
+- AsylumRework/A_Altis_Life.Altis/core/config/fn_mapData.sqf

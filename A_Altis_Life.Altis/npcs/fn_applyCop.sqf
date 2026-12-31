@@ -1,0 +1,8 @@
+//[this,'STAND'] call NPC_fnc_applyCop;
+params ["_obj_main","_stance"];
+
+if (_obj_main isKindOf "CAManBase") then {
+	//[_obj_main,_stance] call BIS_fnc_ambientAnim;
+};
+
+_obj_main addAction ["Join the Police",life_fnc_policeRecruit,"",1.5,false,false,"",' playerSide isEqualTo civilian ',5];

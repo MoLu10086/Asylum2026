@@ -1,0 +1,19 @@
+//	File: fn_formatContainer.sqf
+//  Author: Mr. Slick
+
+params [
+	["_inputArray", [], [[]]]
+];
+
+_inputArray params [
+	["_itemStrings", [], [[]]],
+	["_itemCounts", [], [[]]]
+];
+
+private _return = [];
+
+{
+	_return pushBack [_x, _itemCounts param [_forEachIndex, 0]];
+} forEach _itemStrings;
+
+_return
